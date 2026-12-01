@@ -8,6 +8,9 @@ name: Deploy database
 #   SUPABASE_ACCESS_TOKEN  — a personal access token from supabase.com/dashboard/account/tokens
 #   SUPABASE_DB_PASSWORD   — the database password you set when creating the project
 # These never leave GitHub's encrypted secret store.
+#
+# Why the pooler: a new project's direct host (db.<ref>.supabase.co) is IPv6-only
+# and GitHub-hosted runners have no IPv6. The Supavisor session pooler is IPv4.
 
 on:
   push:
@@ -36,30 +39,50 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       PROJECT_REF: ttgogmxnpqmlgthzcsjh
+      SEED: ${{ inputs.seed && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
           version: 2.122.1   # pinned: CLI v3 changed db push flags; bump deliberately
-      - name: Link the project
-        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
-      - name: Apply migrations
-        if: ${{ !inputs.seed }}
+
+      - name: Check secrets
         run: |
-          set -o pipefail
-          if ! supabase db push --password "$SUPABASE_DB_PASSWORD" 2>&1 | tee push.log; then
-            # Surface the failure as an annotation so it is visible without opening logs.
-            msg=$(grep -v -i -E 'password|token|postgres(ql)?://' push.log | tail -n 15 | awk '{ printf "%s%%0A", $0 }')
-            echo "::error title=supabase db push failed::$msg"
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] || { echo "::error::Add the SUPABASE_ACCESS_TOKEN secret."; exit 1; }
+          [ -n "$SUPABASE_DB_PASSWORD" ]  || { echo "::error::Add the SUPABASE_DB_PASSWORD secret."; exit 1; }
+
+      - name: Find the IPv4 connection pooler
+        run: |
+          code=$(curl -s -o pooler.json -w "%{http_code}" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF/config/database/pooler")
+          if [ "$code" != "200" ]; then
+            echo "::error::Supabase API answered HTTP $code. Check that SUPABASE_ACCESS_TOKEN is a valid sbp_ token for this account."
             exit 1
           fi
-      - name: Apply migrations and demo seed
-        if: ${{ inputs.seed }}
+          host=$(jq -r '[.[] | select(.database_type == "PRIMARY")][0].db_host // empty' pooler.json)
+          [ -n "$host" ] || { echo "::error::No pooler host returned for the project."; exit 1; }
+          echo "Pooler host: $host"
+          pass=$(python3 -c 'import os,urllib.parse;print(urllib.parse.quote(os.environ["SUPABASE_DB_PASSWORD"],safe=""))')
+          # Session mode (port 5432) supports the prepared statements migrations use.
+          url="postgresql://postgres.${PROJECT_REF}:${pass}@${host}:5432/postgres"
+          echo "::add-mask::$pass"
+          echo "::add-mask::$url"
+          echo "DB_URL=$url" >> "$GITHUB_ENV"
+
+      - name: Apply migrations${{ inputs.seed && ' and demo seed' || '' }}
         run: |
           set -o pipefail
-          if ! supabase db push --include-seed --password "$SUPABASE_DB_PASSWORD" 2>&1 | tee push.log; then
-            # Surface the failure as an annotation so it is visible without opening logs.
-            msg=$(grep -v -i -E 'password|token|postgres(ql)?://' push.log | tail -n 15 | awk '{ printf "%s%%0A", $0 }')
+          args=(db push --db-url "$DB_URL")
+          [ "$SEED" = "true" ] && args+=(--include-seed)
+          if ! supabase "${args[@]}" 2>&1 | tee push.log; then
+            # Surface the failure as an annotation, with the password removed.
+            msg=$(tail -n 20 push.log)
+            msg=${msg//"$SUPABASE_DB_PASSWORD"/***}
+            msg=$(printf '%s' "$msg" | sed -E 's#postgres(ql)?://[^ ]*#postgresql://***#g' | awk '{ printf "%s%%0A", $0 }')
             echo "::error title=supabase db push failed::$msg"
+            if grep -q -i 'password authentication failed' push.log; then
+              echo "::error::The database password is wrong. Re-save SUPABASE_DB_PASSWORD (Supabase → Project Settings → Database → Reset database password)."
+            fi
             exit 1
           fi
