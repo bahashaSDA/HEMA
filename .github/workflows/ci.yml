@@ -1,0 +1,48 @@
+name: CI
+
+# Every push and pull request: the app must analyze clean and pass its tests,
+# and the database migrations must apply and pass the RLS/audit test suite.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos
+      - run: flutter test
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Start a throwaway database (migrations + demo seed)
+        run: supabase start -x studio,imgproxy,vector,logflare,realtime,storage-api,edge-runtime,supavisor,postgres-meta,mailpit
+      - name: RLS and audit tests
+        run: supabase test db
+      - name: No secrets committed
+        run: |
+          if git grep -nE 'service_role|sb_secret_|SUPABASE_DB_PASSWORD=.+|eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]{20,}' -- . ':!.github' ':!*.md' ':!**/*_test.dart' ':!supabase/migrations' ':!supabase/tests'; then
+            echo "::error::Possible secret found in the repository."
+            exit 1
+          fi

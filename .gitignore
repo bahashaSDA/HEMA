@@ -1,0 +1,20 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+**/key.properties
+**/*.jks
+**/*.keystore
+supabase/.temp/
+supabase/.branches/
+
+# Build output
+app/build/
+app/symbols/
+.dart_tool/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

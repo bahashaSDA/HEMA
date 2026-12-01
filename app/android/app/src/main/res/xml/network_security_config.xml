@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Release: HTTPS only, and only certificates from the system's trusted CAs.
+     User-installed CAs are NOT trusted, so a certificate a phone user (or an
+     attacker with physical access) adds cannot be used to intercept traffic. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>
