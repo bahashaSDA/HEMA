@@ -49,12 +49,12 @@ jobs:
               echo "OK: database answered (attempt $attempt)."
               exit 0
             fi
-            # Before the first migration is applied the function does not exist
-            # yet; any REST query still counts as activity.
-            if [ "$code" = "404" ]; then
-              code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
-                "$SUPABASE_URL/rest/v1/" -H "apikey: $ANON_KEY" || echo 000)
-              if [ "$code" = "200" ]; then echo "OK: REST answered (heartbeat not migrated yet)."; exit 0; fi
+            # 404 means the key was accepted and the API answered, but the heartbeat
+            # function is not migrated yet. That still counts as project activity.
+            if [ "$code" = "404" ]; then echo "OK: API answered (heartbeat not migrated yet)."; exit 0; fi
+            if [ "$code" = "401" ] || [ "$code" = "403" ]; then
+              echo "::error::Supabase rejected the key (HTTP $code). Re-save the SUPABASE_ANON_KEY secret as the sb_publishable_... key, with no spaces or quotes."
+              exit 1
             fi
             echo "Attempt $attempt: HTTP $code. Retrying in 20s."
             sleep 20
