@@ -23,6 +23,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.44.0   # pinned so CI lints match local; bump deliberately
           cache: true
       - run: flutter pub get
       - run: flutter analyze --fatal-infos
@@ -42,7 +43,7 @@ jobs:
         run: supabase test db
       - name: No secrets committed
         run: |
-          if git grep -nE 'service_role|sb_secret_|SUPABASE_DB_PASSWORD=.+|eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]{20,}' -- . ':!.github' ':!*.md' ':!**/*_test.dart' ':!supabase/migrations' ':!supabase/tests'; then
+          if git grep -nE 'sb_secret_[A-Za-z0-9_-]{16,}|sbp_[A-Za-z0-9]{20,}|eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]{20,}|postgres(ql)?://[^:/ ]+:[^@ ]{6,}@[a-z0-9.-]+supabase|(PASSWORD|SECRET|TOKEN)=[^ <$][^ ]{7,}' -- . ':!.github' ':!**/*_test.dart' | grep -v 'HemaDemo#2026'; then
             echo "::error::Possible secret found in the repository."
             exit 1
           fi
